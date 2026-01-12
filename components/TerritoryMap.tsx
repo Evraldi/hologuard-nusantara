@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import mapboxgl, { Map } from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { FiLayers } from 'react-icons/fi';
+import CsvUploader, { type CsvData } from './CsvUploader';
 import type { 
   Flight, FlightData, Ship, ShipData,
   FlightMarker, ShipMarker, 
@@ -29,16 +30,18 @@ const TerritoryMap = () => {
   const maritimeEventSourceRef = useRef<EventSource | null>(null);
   const [flightData, setFlightData] = useState<FlightData | null>(null);
   const [shipData, setShipData] = useState<ShipData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [isMaritimeLoading, setIsMaritimeLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isMapLoading, setIsMapLoading] = useState(true);
   const [isRealTimeEnabled, setIsRealTimeEnabled] = useState(false);
   const [flightSearch, setFlightSearch] = useState('');
+  const [isFlightDataLoaded, setIsFlightDataLoaded] = useState(false);
   const [shipSearch, setShipSearch] = useState('');
   const [showConservationLayer, setShowConservationLayer] = useState(true);
   const [isLayerControlOpen, setIsLayerControlOpen] = useState(false);
+  const [csvData, setCsvData] = useState<CsvData[]>([]);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const indonesiaCenter: [number, number] = [118, -2];
@@ -271,7 +274,6 @@ const TerritoryMap = () => {
             }
 
             setIsMapLoading(false);
-            fetchFlightData();
           });
 
           map.on('style.load', () => {
@@ -330,8 +332,8 @@ const TerritoryMap = () => {
   const fetchFlightData = useCallback(async (silent: boolean = false) => {
     if (!silent) {
       setIsLoading(true);
+      setError(null);
     }
-    setError(null);
     try {
       console.log('Fetching flight data...');
       const response = await fetch('/api/flight-radar');
@@ -546,7 +548,14 @@ const TerritoryMap = () => {
   }, [isRealTimeEnabled]);
 
   const refreshFlightData = () => {
+    setIsFlightDataLoaded(true);
     fetchFlightData(false);
+  };
+
+  const handleInitialFlightLoad = () => {
+    if (!isFlightDataLoaded) {
+      refreshFlightData();
+    }
   };
 
   const toggleConservationLayer = () => {
@@ -561,6 +570,61 @@ const TerritoryMap = () => {
       );
     }
   };
+
+  // Store markers in a ref to manage cleanup
+  const csvMarkersRef = useRef<mapboxgl.Marker[]>([]);
+
+  useEffect(() => {
+    // Clear previous markers
+    csvMarkersRef.current.forEach(marker => marker.remove());
+    csvMarkersRef.current = [];
+
+    // Add new markers if we have data and a map
+    if (mapRef.current && csvData.length > 0) {
+      csvData.forEach((item, index) => {
+        try {
+          const lat = parseFloat(item.cell_ll_lat);
+          const lng = parseFloat(item.cell_ll_lon);
+          
+          if (isNaN(lat) || isNaN(lng)) {
+            console.warn('Invalid coordinates:', item);
+            return;
+          }
+
+          const popupContent = `
+            <div class="text-sm">
+              <h3 class="font-bold">${item.nama_zona || 'Unknown Zone'}</h3>
+              <p>MMSI: ${item.mmsi || 'N/A'}</p>
+              <p>Hours: ${item.hours || '0'}</p>
+              <p>Fishing Hours: ${item.fishing_hours || '0'}</p>
+              <p>Area: ${item.luas_ha || 'N/A'} ha</p>
+              <p>Date: ${item.date || 'N/A'}</p>
+            </div>
+          `;
+
+          const el = document.createElement('div');
+          el.className = 'csv-marker';
+          el.innerHTML = '📍';
+          el.style.fontSize = '24px';
+          el.style.cursor = 'pointer';
+
+          // Create a new marker and add it to the map
+          const marker = new mapboxgl.Marker(el)
+            .setLngLat([lng, lat])
+            .setPopup(new mapboxgl.Popup().setHTML(popupContent));
+            
+          // Safely add marker to the map if it exists
+          if (mapRef.current) {
+            marker.addTo(mapRef.current);
+            csvMarkersRef.current.push(marker);
+          }
+
+        } catch (error) {
+          console.error('Error creating marker for CSV item:', item, error);
+        }
+      });
+    }
+  }, [csvData]);
 
   return (
     <div className="relative h-screen w-full">
@@ -614,12 +678,16 @@ const TerritoryMap = () => {
         
         {/* Layer Control */}
         <div className="relative">
+          <CsvUploader 
+            onDataUploaded={setCsvData}
+            className="bg-white p-2 rounded-md shadow-md"
+          />
           <button
             onClick={() => setIsLayerControlOpen(!isLayerControlOpen)}
-            className="bg-white p-2 rounded-lg shadow-md hover:bg-gray-100 transition-colors"
-            title="Layer Control"
+            className="p-2 bg-gray-800 rounded-full text-white shadow-lg hover:bg-gray-700 transition-colors"
+            title="Layer Controls"
           >
-            <FiLayers className="w-6 h-6 text-gray-700" />
+            <FiLayers size={20} />
           </button>
           
           {isLayerControlOpen && (

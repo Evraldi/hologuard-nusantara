@@ -1,18 +1,9 @@
-import WebSocket, { type RawData } from 'ws';
-
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
+  const token = process.env.GFW_API_TOKEN;
 
-  const south = parseFloat(searchParams.get('south') || '-11');
-  const west = parseFloat(searchParams.get('west') || '95');
-  const north = parseFloat(searchParams.get('north') || '6');
-  const east = parseFloat(searchParams.get('east') || '141');
-
-  const apiKey = process.env.AISSTREAM_API_KEY;
-
-  if (!apiKey) {
+  if (!token) {
     return new Response(JSON.stringify({ 
-      error: 'AISSTREAM_API_KEY is not configured on the server.' 
+      error: 'GFW_API_TOKEN is not configured on the server.' 
     }), {
       status: 500,
       headers: {
@@ -22,80 +13,53 @@ export async function GET(request: Request) {
     });
   }
 
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const ws = new WebSocket('wss://stream.aisstream.io/v0/stream');
-
-      const abort = () => {
-        try {
-          ws.close();
-        } catch (e) {
-          console.error('Error closing AIS WebSocket:', e);
-        }
-        controller.close();
-      };
-
-      ws.on('open', () => {
-        const payload: any = {
-          APIKey: apiKey,
-          BoundingBoxes: [
-            [
-              [north, west],
-              [south, east],
-            ],
-          ],
-          FilterMessageTypes: ['PositionReport', 'ShipStaticData'],
-        };
-
-        const mmsiParams = searchParams.getAll('mmsi');
-        if (mmsiParams.length > 0) {
-          payload.FiltersShipMMSI = mmsiParams;
-        }
-
-        ws.send(JSON.stringify(payload));
-
-        const hello = `data: ${JSON.stringify({ type: 'info', message: 'Connected to AISStream', payload })}\n\n`;
-        controller.enqueue(new TextEncoder().encode(hello));
-      });
-
-      ws.on('message', (data: RawData) => {
-        try {
-          const text = typeof data === 'string' ? data : data.toString();
-          const msg = `data: ${text}\n\n`;
-          controller.enqueue(new TextEncoder().encode(msg));
-        } catch (e) {
-          console.error('Error processing AIS message:', e);
-        }
-      });
-
-      ws.on('error', (err: Error) => {
-        console.error('AIS WebSocket error:', err);
-        const errorEvent = `data: ${JSON.stringify({ type: 'error', message: 'AIS WebSocket error' })}\n\n`;
-        controller.enqueue(new TextEncoder().encode(errorEvent));
-        abort();
-      });
-
-      ws.on('close', () => {
-        const closeEvent = `data: ${JSON.stringify({ type: 'info', message: 'AIS WebSocket closed' })}\n\n`;
-        controller.enqueue(new TextEncoder().encode(closeEvent));
-        controller.close();
-      });
-
-      (request as any).signal?.addEventListener('abort', () => {
-        abort();
-      });
-    },
-    cancel() { 
-    },
-  });
-
-  return new Response(stream, {
-    status: 200,
+  try {
+  const response = await fetch('https://gateway.api.globalfishingwatch.org/v3/events', {
+    method: 'POST',
     headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
     },
+    body: JSON.stringify({
+      dataset: 'public-global-fishing-events:latest',
+      startDate: '2025-01-01',
+      endDate: '2026-01-08',
+      region: {
+        dataset: 'public-eez-areas',
+        id: 8492
+      },
+      limit: 100,
+      offset: 0
+      // Optional tambah: types: ['FISHING'], confidences: [3,4] kalau port visits
+    })
   });
+
+  if (!response.ok) {
+    const errorText = await response.text();  // Tambah ini buat debug detail error
+    throw new Error(`GFW API responded with status: ${response.status} - ${errorText}`);
+  }
+
+    const data = await response.json();
+    
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+    
+  } catch (error) {
+    console.error('Error fetching GFW data:', error);
+    return new Response(JSON.stringify({ 
+      error: 'Failed to fetch data from GFW API',
+      details: error instanceof Error ? error.message : 'Unknown error'
+    }), {
+      status: 500,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+  }
 }
