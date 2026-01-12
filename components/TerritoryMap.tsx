@@ -3,16 +3,18 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import mapboxgl, { Map } from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
+import { FiLayers } from 'react-icons/fi';
 import type { 
   Flight, FlightData, Ship, ShipData,
   FlightMarker, ShipMarker, 
 } from './TerritoryMap/types';
+import { getShipTypeInfo } from '../utils/shipTypes';
 import {
   createAirplaneIcon,
   updateAirplaneIconRotation,
   createShipIcon,
   updateShipIconRotation,
-    createPopupHTML,
+  createPopupHTML,
   createShipPopupHTML,
 } from './TerritoryMap/markerUtils';
 
@@ -35,6 +37,8 @@ const TerritoryMap = () => {
   const [isRealTimeEnabled, setIsRealTimeEnabled] = useState(false);
   const [flightSearch, setFlightSearch] = useState('');
   const [shipSearch, setShipSearch] = useState('');
+  const [showConservationLayer, setShowConservationLayer] = useState(true);
+  const [isLayerControlOpen, setIsLayerControlOpen] = useState(false);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const indonesiaCenter: [number, number] = [118, -2];
@@ -208,8 +212,65 @@ const TerritoryMap = () => {
 
           map.on('load', () => {
             console.log('Map loaded successfully');
+            
+            // Add conservation zone source and layer
+            map.addSource('konservasi', {
+              type: 'geojson',
+              data: '/merged_konservasi.geojson'  // File is in the public directory
+            });
+            
+            console.log('Adding conservation zone layer...');
+
+            map.addLayer({
+              id: 'konservasi-layer',
+              type: 'fill',
+              source: 'konservasi',
+              layout: {},
+              paint: {
+                'fill-color': '#4CAF50',
+                'fill-opacity': 0.3,
+                'fill-outline-color': '#2E7D32'
+              }
+            });
+
+            // Add hover effect
+            const popup = new mapboxgl.Popup({
+              closeButton: false,
+              closeOnClick: false,
+              className: 'custom-popup' // Menambahkan class untuk styling
+            });
+
+            map.on('mousemove', 'konservasi-layer', (e) => {
+              if (e.features && e.features.length > 0) {
+                const feature = e.features[0];
+                const coordinates = e.lngLat;
+                const namaZona = feature.properties?.nama_zona || 'Zona Konservasi';
+                
+                // Update popup position and content
+                popup
+                  .setLngLat(coordinates)
+                  .setHTML(`
+                    <div class="bg-white p-2 rounded shadow-md">
+                      <div class="text-sm font-medium text-gray-800">${namaZona}</div>
+                    </div>
+                  `)
+                  .addTo(map);
+                
+                map.getCanvas().style.cursor = 'pointer';
+              }
+            });
+
+            map.on('mouseleave', 'konservasi-layer', () => {
+              popup.remove();
+              map.getCanvas().style.cursor = '';
+            });
+
+            // Set initial layer visibility
+            if (!showConservationLayer) {
+              map.setLayoutProperty('konservasi-layer', 'visibility', 'none');
+            }
+
             setIsMapLoading(false);
-            map.resize();
             fetchFlightData();
           });
 
@@ -425,6 +486,8 @@ const TerritoryMap = () => {
             callsign: staticMsg.CallSign || existing.callsign,
             name: staticMsg.Name || existing.name,
             type_code: staticMsg.Type ?? existing.type_code,
+            type: getShipTypeInfo(staticMsg.Type ?? 0).description,
+            type_specific: staticMsg.Type ? getShipTypeInfo(staticMsg.Type).description : existing.type_specific,
             destination: staticMsg.Destination || existing.destination,
             draught: staticMsg.MaximumStaticDraught ?? existing.draught,
           };
@@ -486,6 +549,19 @@ const TerritoryMap = () => {
     fetchFlightData(false);
   };
 
+  const toggleConservationLayer = () => {
+    const newVisibility = !showConservationLayer;
+    setShowConservationLayer(newVisibility);
+    
+    if (mapRef.current) {
+      mapRef.current.setLayoutProperty(
+        'konservasi-layer',
+        'visibility',
+        newVisibility ? 'visible' : 'none'
+      );
+    }
+  };
+
   return (
     <div className="relative h-screen w-full">
       {/* Map Loading Indicator */}
@@ -511,6 +587,76 @@ const TerritoryMap = () => {
         className="absolute top-0 left-0 right-0 bottom-0 w-full h-full z-10"
         style={{ minHeight: '100vh' }}
       />
+      
+      {/* Controls */}
+      <div className="absolute top-4 right-4 z-20 flex gap-2">
+        {/* Toggle Sidebar Button */}
+        <button
+          onClick={() => setIsDrawerOpen(!isDrawerOpen)}
+          className="bg-white p-2 rounded-lg shadow-md hover:bg-gray-100 transition-colors"
+          title={isDrawerOpen ? 'Sembunyikan Sidebar' : 'Tampilkan Sidebar'}
+        >
+          <svg 
+            xmlns="http://www.w3.org/2000/svg" 
+            className="h-6 w-6 text-gray-700" 
+            fill="none" 
+            viewBox="0 0 24 24" 
+            stroke="currentColor"
+          >
+            <path 
+              strokeLinecap="round" 
+              strokeLinejoin="round" 
+              strokeWidth={2} 
+              d={isDrawerOpen ? "M6 18L18 6M6 6l12 12" : "M4 6h16M4 12h16M4 18h16"} 
+            />
+          </svg>
+        </button>
+        
+        {/* Layer Control */}
+        <div className="relative">
+          <button
+            onClick={() => setIsLayerControlOpen(!isLayerControlOpen)}
+            className="bg-white p-2 rounded-lg shadow-md hover:bg-gray-100 transition-colors"
+            title="Layer Control"
+          >
+            <FiLayers className="w-6 h-6 text-gray-700" />
+          </button>
+          
+          {isLayerControlOpen && (
+            <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-lg p-4">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="font-semibold text-gray-800">Layer Control</h3>
+                <button 
+                  onClick={() => setIsLayerControlOpen(false)}
+                  className="text-gray-500 hover:text-gray-700"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="conservation-layer" className="text-sm text-gray-700">
+                    Zona Inti Konservasi
+                  </label>
+                  <div className="relative inline-block w-10 mr-2 align-middle select-none">
+                    <input 
+                      type="checkbox" 
+                      id="conservation-layer"
+                      checked={showConservationLayer}
+                      onChange={toggleConservationLayer}
+                      className="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"
+                    />
+                    <label 
+                      htmlFor="conservation-layer" 
+                      className={`toggle-label block overflow-hidden h-6 rounded-full cursor-pointer ${showConservationLayer ? 'bg-green-500' : 'bg-gray-300'}`}
+                    ></label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
       
       {/* Data Drawer */}
       {isDrawerOpen && (
