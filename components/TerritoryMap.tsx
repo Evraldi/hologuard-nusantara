@@ -39,6 +39,7 @@ const TerritoryMap = () => {
   const [shipSearch, setShipSearch] = useState('');
   const [showConservationLayer, setShowConservationLayer] = useState(true);
   const [isLayerControlOpen, setIsLayerControlOpen] = useState(false);
+  const [zones, setZones] = useState<Array<{name: string, bbox: [number, number, number, number]}>>([]);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const indonesiaCenter: [number, number] = [118, -2];
@@ -216,10 +217,30 @@ const TerritoryMap = () => {
             // Add conservation zone source and layer
             map.addSource('konservasi', {
               type: 'geojson',
-              data: '/merged_konservasi.geojson'  // File is in the public directory
+              data: '/merged_konservasi.geojson',  // File is in the public directory
+              generateId: true
             });
             
             console.log('Adding conservation zone layer...');
+            
+            // Load and parse the GeoJSON to get zone information
+            fetch('/merged_konservasi.geojson')
+              .then(response => response.json())
+              .then(data => {
+                if (data.features) {
+                  const zoneList = data.features.map((feature: any) => ({
+                    name: feature.properties?.nama_zona || 'Unnamed Zone',
+                    bbox: feature.bbox || [
+                      feature.bbox?.[0] || feature.geometry.coordinates[0][0][0],
+                      feature.bbox?.[1] || feature.geometry.coordinates[0][0][1],
+                      feature.bbox?.[2] || feature.geometry.coordinates[0][2]?.[0] || feature.geometry.coordinates[0][0][0],
+                      feature.bbox?.[3] || feature.geometry.coordinates[0][2]?.[1] || feature.geometry.coordinates[0][0][1]
+                    ]
+                  }));
+                  setZones(zoneList);
+                }
+              })
+              .catch(error => console.error('Error loading zone data:', error));
 
             map.addLayer({
               id: 'konservasi-layer',
@@ -549,18 +570,22 @@ const TerritoryMap = () => {
     fetchFlightData(false);
   };
 
-  const toggleConservationLayer = () => {
-    const newVisibility = !showConservationLayer;
-    setShowConservationLayer(newVisibility);
+  const toggleConservationLayer = useCallback(() => {
+    setShowConservationLayer(prev => !prev);
+  }, []);
+
+  const flyToZone = useCallback((bbox: [number, number, number, number]) => {
+    if (!mapRef.current) return;
     
-    if (mapRef.current) {
-      mapRef.current.setLayoutProperty(
-        'konservasi-layer',
-        'visibility',
-        newVisibility ? 'visible' : 'none'
-      );
-    }
-  };
+    mapRef.current.fitBounds([
+      [bbox[0], bbox[1]], // Southwest coordinates
+      [bbox[2], bbox[3]]  // Northeast coordinates
+    ], {
+      padding: 50,  // Add some padding around the bounds
+      duration: 2000,  // Animation duration in ms
+      essential: true
+    });
+  }, []);
 
   return (
     <div className="relative h-screen w-full">
@@ -633,12 +658,12 @@ const TerritoryMap = () => {
                   ×
                 </button>
               </div>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="conservation-layer" className="text-sm text-gray-700">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between mb-2">
+                  <label htmlFor="conservation-layer" className="text-sm font-medium text-gray-700">
                     Zona Inti Konservasi
                   </label>
-                  <div className="relative inline-block w-10 mr-2 align-middle select-none">
+                  <div className="relative inline-block w-10 align-middle select-none">
                     <input 
                       type="checkbox" 
                       id="conservation-layer"
@@ -652,6 +677,23 @@ const TerritoryMap = () => {
                     ></label>
                   </div>
                 </div>
+                
+                {showConservationLayer && zones.length > 0 && (
+                  <div className="mt-2 border-t border-gray-200 pt-2">
+                    <h4 className="text-sm font-medium text-gray-700 mb-2">Daftar Zona:</h4>
+                    <div className="max-h-60 overflow-y-auto pr-2">
+                      {zones.map((zone, index) => (
+                        <button
+                          key={index}
+                          onClick={() => flyToZone(zone.bbox)}
+                          className="w-full text-left px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 rounded-md transition-colors mb-1"
+                        >
+                          {zone.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
