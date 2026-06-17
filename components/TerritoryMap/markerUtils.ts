@@ -6,18 +6,36 @@ export const createAirplaneIcon = (callsign: string, status: string, track: numb
   el.style.width = '32px';
   el.style.height = '32px';
   el.style.cursor = 'pointer';
-  el.style.transition = 'transform 0.3s ease-out';
+  el.style.transition = 'transform 0.3s ease-out, opacity 0.3s ease-in-out';
   
   const color = status === 'NORMAL' ? '#22c55e' : '#ef4444';
   const rotation = track || 0;
   
   el.innerHTML = `
-    <svg width="32" height="32" viewBox="0 0 24 24" fill="${color}" xmlns="http://www.w3.org/2000/svg" style="transform: rotate(${rotation}deg); transform-origin: center;">
-      <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+    <svg width="32" height="32" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="transform: rotate(${rotation}deg); transform-origin: center;">
+      <path class="airplane-path" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" fill="${color}"/>
     </svg>
   `;
   
   return el;
+};
+
+export const updateAirplaneIcon = (element: HTMLElement, status: string, track: number) => {
+  const svg = element.querySelector('svg');
+  const path = element.querySelector('.airplane-path');
+  
+  if (svg) {
+    svg.style.transform = `rotate(${track}deg)`;
+    svg.style.transformOrigin = 'center';
+  }
+  
+  if (path) {
+    const color = status === 'NORMAL' ? '#22c55e' : '#ef4444';
+    path.setAttribute('fill', color);
+  }
+
+  // Ensure it is visible
+  element.style.opacity = '1';
 };
 
 export const updateAirplaneIconRotation = (element: HTMLElement, track: number) => {
@@ -34,12 +52,12 @@ export const createShipIcon = (name: string, heading: number = 0) => {
   el.style.width = '28px';
   el.style.height = '28px';
   el.style.cursor = 'pointer';
-  el.style.transition = 'transform 0.3s ease-out';
+  el.style.transition = 'transform 0.3s ease-out, opacity 0.3s ease-in-out';
   
   const rotation = heading || 0;
   
   el.innerHTML = `
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="#3b82f6" xmlns="http://www.w3.org/2000/svg" style="transform: rotate(${rotation}deg); transform-origin: center;">
+    <svg width="28" height="28" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="transform: rotate(${rotation}deg); transform-origin: center;">
       <path d="M4 13c0-1.1.9-2 2-2h12c1.1 0 2 .9 2 2v5c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2v-5z" fill="#3b82f6" stroke="#fff" stroke-width="1"/>
       <path d="M12 11V7c0-.6.4-1 1-1s1 .4 1 1v4m-2 0V7c0-.6-.4-1-1-1s-1 .4-1 1v4" fill="#fff" opacity="0.8"/>
       <circle cx="12" cy="15" r="1.5" fill="#fff"/>
@@ -49,12 +67,16 @@ export const createShipIcon = (name: string, heading: number = 0) => {
   return el;
 };
 
-export const updateShipIconRotation = (element: HTMLElement, heading: number) => {
+export const updateShipIcon = (element: HTMLElement, heading: number) => {
   const svg = element.querySelector('svg');
   if (svg) {
-    svg.style.transform = `rotate(${heading}deg)`;
+    const rotation = heading || 0;
+    svg.style.transform = `rotate(${rotation}deg)`;
     svg.style.transformOrigin = 'center';
   }
+  
+  // Ensure it is visible
+  element.style.opacity = '1';
 };
 
 export const createPopupHTML = (flight: Flight) => {
