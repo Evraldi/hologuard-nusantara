@@ -1,0 +1,62 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "nama_zona": "Zona Test A",
+        "kategori": "konservasi"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [106.9000, -6.3350],
+            [106.9050, -6.3350],
+            [106.9050, -6.3300],
+            [106.9000, -6.3300],
+            [106.9000, -6.3350]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "nama_zona": "Zona Test B",
+        "kategori": "konservasi"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [106.9070, -6.3335],
+            [106.9110, -6.3335],
+            [106.9110, -6.3295],
+            [106.9070, -6.3295],
+            [106.9070, -6.3335]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "nama_zona": "Zona Test C",
+        "kategori": "konservasi"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [106.8975, -6.3290],
+            [106.9010, -6.3290],
+            [106.9010, -6.3260],
+            [106.8975, -6.3260],
+            [106.8975, -6.3290]
+          ]
+        ]
+      }
+    }
+  ]
+}

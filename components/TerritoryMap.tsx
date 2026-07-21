@@ -18,7 +18,20 @@ import {
   createShipPopupHTML,
 } from './TerritoryMap/markerUtils';
 
+type TerritoryNotification = {
+  id: string;
+  message: string;
+  timestamp: Date;
+  read: boolean;
+  lat?: number;
+  lon?: number;
+  shipName?: string;
+  zoneName?: string;
+  shipId?: string;
+};
+
 const TerritoryMap = () => {
+
   const mapContainer = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const flightMarkersRef = useRef<globalThis.Map<number, FlightMarker>>(new globalThis.Map<number, FlightMarker>());
@@ -41,15 +54,32 @@ const TerritoryMap = () => {
   const [showConservationLayer, setShowConservationLayer] = useState(true);
   const [isLayerControlOpen, setIsLayerControlOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [notifications, setNotifications] = useState<Array<{ id: string; message: string; timestamp: Date; read: boolean }>>([]);
+    const [notifications, setNotifications] = useState<TerritoryNotification[]>([]);
+
   const [zones, setZones] = useState<Array<{ name: string, bbox: [number, number, number, number] }>>([]);
   const [customGeoJSON, setCustomGeoJSON] = useState<any>(null);
-  const [uploadedFiles, setUploadedFiles] = useState<Array<{ name: string; featureCount: number; visible: boolean }>>([]);
-  const [isZoneListCollapsed, setIsZoneListCollapsed] = useState(false);
+    const [uploadedFiles, setUploadedFiles] = useState<Array<{ name: string; featureCount: number; visible: boolean; bbox: [number, number, number, number] | null }>>([]);
+
+    const [isZoneListCollapsed, setIsZoneListCollapsed] = useState(false);
+  const [mockZoneIndex, setMockZoneIndex] = useState(0);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const indonesiaCenter: [number, number] = [118, -2];
+    const indonesiaCenter: [number, number] = [118, -2];
+
+  const persistNotification = useCallback(async (message: string, timestamp = new Date(), read = false) => {
+    try {
+      await fetch('/api/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, timestamp: timestamp.toISOString(), read }),
+      });
+    } catch (error) {
+      console.error('Failed to persist notification:', error);
+    }
+  }, []);
+
 
   const updateFlightMarkers = (map: mapboxgl.Map, flights: Flight[], removeMissing: boolean = true) => {
     try {
@@ -199,8 +229,31 @@ const TerritoryMap = () => {
     }
   };
 
-  useEffect(() => {
+    useEffect(() => {
+    const loadNotifications = async () => {
+      try {
+        const response = await fetch('/api/notifications');
+        if (!response.ok) return;
+        const data = await response.json();
+        if (Array.isArray(data.notifications)) {
+          setNotifications(
+            data.notifications.map((n: any) => ({
+              id: String(n.id),
+              message: n.message,
+              timestamp: new Date(n.timestamp),
+              read: Boolean(n.read),
+            }))
+          );
+        }
+      } catch (error) {
+        console.error('Failed to load notifications:', error);
+      }
+    };
+
+    void loadNotifications();
+
     const fetchTokenAndInitMap = async () => {
+
       try {
         setIsMapLoading(true);
 
@@ -461,15 +514,17 @@ const TerritoryMap = () => {
 
         // Handle custom warning events
         if (data.type === 'warning') {
-          setNotifications(prev => {
-            // Avoid duplicate notifications (simple check by message content + timestamp proximity if needed, but for now just add)
-            return [{
+                    setNotifications(prev => {
+            const next = [{
               id: Date.now().toString(),
               message: data.message,
               timestamp: new Date(data.data?.timestamp || Date.now()),
               read: false
             }, ...prev];
+            void persistNotification(data.message, new Date(data.data?.timestamp || Date.now()), false);
+            return next;
           });
+
           return;
         }
 
@@ -811,22 +866,27 @@ const TerritoryMap = () => {
           }
         }
 
-        const featureCount = geojson.features?.length || 0;
+                const featureCount = geojson.features?.length || 0;
         const geometryTypes = [...new Set(geojson.features?.map((f: any) => f.geometry.type) || [])].join(', ');
+
+        const bboxForUploaded = geojson.features?.length ? calculateBBox(geojson.features) : null;
 
         // Add to uploaded files list
         setUploadedFiles(prev => [{
           name: file.name,
           featureCount,
-          visible: true
+          visible: true,
+          bbox: bboxForUploaded
         }, ...prev]);
 
-        setNotifications(prev => [{
+
+                setNotifications(prev => [{
           id: Date.now().toString(),
           message: `✅ GeoJSON uploaded: ${file.name} (${featureCount} features: ${geometryTypes})`,
           timestamp: new Date(),
           read: false
         }, ...prev]);
+
 
       } catch (error) {
         console.error('Error parsing GeoJSON:', error);
@@ -844,18 +904,80 @@ const TerritoryMap = () => {
     event.target.value = '';
   }, [showConservationLayer]);
 
-  const flyToZone = useCallback((bbox: [number, number, number, number]) => {
+    const flyToZone = useCallback((bbox: [number, number, number, number]) => {
     if (!mapRef.current) return;
 
     mapRef.current.fitBounds([
-      [bbox[0], bbox[1]], // Southwest coordinates
-      [bbox[2], bbox[3]]  // Northeast coordinates
+      [bbox[0], bbox[1]],
+      [bbox[2], bbox[3]]
     ], {
-      padding: 50,  // Add some padding around the bounds
-      duration: 2000,  // Animation duration in ms
+      padding: 50,
+      duration: 2000,
       essential: true
     });
   }, []);
+
+  const flyToUploadedFile = useCallback((bbox: [number, number, number, number] | null) => {
+    if (!mapRef.current || !bbox) return;
+    flyToZone(bbox);
+  }, [flyToZone]);
+
+  const handleNotificationClick = useCallback((notification: TerritoryNotification) => {
+    setNotifications(prev => prev.map(n => n.id === notification.id ? { ...n, read: true } : n));
+    if (notification.lat != null && notification.lon != null && mapRef.current) {
+      mapRef.current.flyTo({ center: [notification.lon, notification.lat], zoom: 11, essential: true });
+    }
+  }, [flyToZone]);
+
+  const spawnMockVesselWarning = useCallback((zoneIndex?: number) => {
+    const zone = zones.length > 0
+      ? zones[Math.max(0, Math.min(zoneIndex ?? 0, zones.length - 1))]
+      : null;
+
+    const mock = zone
+      ? {
+          shipId: `MOCK-${String(zoneIndex ?? 0).padStart(3, '0')}`,
+          shipName: `TEST VESSEL-${String((zoneIndex ?? 0) + 1).padStart(3, '0')}`,
+          zoneName: zone.name,
+          lat: (zone.bbox[1] + zone.bbox[3]) / 2,
+          lon: (zone.bbox[0] + zone.bbox[2]) / 2,
+        }
+      : {
+          shipId: 'MOCK-001',
+          shipName: 'TEST VESSEL-001',
+          zoneName: 'Zona Konservasi Test',
+          lat: -6.332,
+          lon: 106.9048,
+        };
+
+    const message = `⚠️ Ship ${mock.shipName} detected in ${mock.zoneName}`;
+    const notif: TerritoryNotification = {
+      id: Date.now().toString(),
+      message,
+      timestamp: new Date(),
+      read: false,
+      ...mock,
+    };
+
+    setNotifications(prev => [notif, ...prev]);
+
+    if (mapRef.current) {
+      const el = document.createElement('div');
+      el.className = 'marker-icon';
+      el.style.width = '34px';
+      el.style.height = '34px';
+      el.style.borderRadius = '50%';
+      el.style.background = '#ef4444';
+      el.style.border = '2px solid white';
+      el.style.boxShadow = '0 0 10px rgba(239,68,68,0.8)';
+
+      new mapboxgl.Marker(el)
+        .setLngLat([mock.lon, mock.lat])
+        .setPopup(new mapboxgl.Popup({ offset: 25 }).setText(mock.shipName))
+        .addTo(mapRef.current);
+    }
+  }, [persistNotification, zones]);
+
 
   return (
     <div className="relative h-screen w-full">
@@ -924,15 +1046,17 @@ const TerritoryMap = () => {
               <div className="max-h-96 overflow-y-auto">
                 {notifications.length > 0 ? (
                   notifications.map((notification) => (
-                    <div
+                                        <div
                       key={notification.id}
-                      className={`p-3 border-b border-gray-700 hover:bg-gray-700 ${!notification.read ? 'bg-blue-900 bg-opacity-30' : ''}`}
+                      onClick={() => handleNotificationClick(notification)}
+                      className={`p-3 border-b border-gray-700 hover:bg-gray-700 ${!notification.read ? 'bg-blue-900 bg-opacity-30 cursor-pointer' : ''} ${notification.lat != null && notification.lon != null ? 'cursor-pointer' : ''}`}
                     >
                       <p className="text-sm text-gray-200">{notification.message}</p>
                       <p className="text-xs text-gray-400 mt-1">
                         {new Date(notification.timestamp).toLocaleTimeString()}
                       </p>
                     </div>
+
                   ))
                 ) : (
                   <div className="p-4 text-center text-gray-400 text-sm">
@@ -988,8 +1112,30 @@ const TerritoryMap = () => {
           </svg>
         </button>
 
-        {isLayerControlOpen && (
+                {isLayerControlOpen && (
           <div className="absolute right-0 mt-2 w-80 bg-white rounded-lg shadow-lg p-4">
+            <div className="mb-3 space-y-2">
+              <select
+                value={mockZoneIndex}
+                onChange={(e) => setMockZoneIndex(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-gray-900 text-white border border-gray-600 rounded focus:outline-none focus:ring-2 focus:ring-green-500"
+              >
+                <option value="">Select zone for mock vessel</option>
+                {zones.map((zone, index) => (
+                  <option key={`${zone.name}-${index}`} value={String(index)}>
+                    {index + 1}. {zone.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => spawnMockVesselWarning(mockZoneIndex === '' ? undefined : Number(mockZoneIndex))}
+                className="w-full px-3 py-2 bg-red-600 text-white text-sm rounded hover:bg-red-700"
+              >
+                Spawn Mock Vessel Warning
+              </button>
+            </div>
+
             <div className="flex items-center justify-between mb-2">
               <h3 className="font-semibold text-gray-800">Layer Control</h3>
               <button
@@ -1031,34 +1177,48 @@ const TerritoryMap = () => {
                         <div className="text-xs font-medium text-gray-800 truncate">{file.name}</div>
                         <div className="text-xs text-gray-500">{file.featureCount} features</div>
                       </div>
-                      <div className="relative inline-block w-8 align-middle select-none flex-shrink-0">
-                        <input
-                          type="checkbox"
-                          id={`file-${index}`}
-                          checked={file.visible}
-                          onChange={() => {
-                            setUploadedFiles(prev => prev.map((f, i) =>
-                              i === index ? { ...f, visible: !f.visible } : f
-                            ));
-                            // Toggle custom layers visibility
-                            if (mapRef.current) {
-                              const map = mapRef.current;
-                              const newVisibility = !file.visible ? 'visible' : 'none';
-                              if (map.getLayer('custom-geojson-layer')) {
-                                map.setLayoutProperty('custom-geojson-layer', 'visibility', newVisibility);
+                                            <div className="flex items-center gap-3 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => flyToUploadedFile(file.bbox)}
+                          disabled={!file.bbox}
+                          className={`flex items-center justify-center text-xs text-gray-500 group-hover:text-blue-600 flex-shrink-0 ${file.bbox ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'}`}
+                          title={file.bbox ? 'Fly to uploaded GeoJSON' : 'No bbox available'}
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                          </svg>
+                        </button>
+                        <div className="relative inline-block w-10 align-middle select-none">
+                          <input
+                            type="checkbox"
+                            id={`file-${index}`}
+                            checked={file.visible}
+                            onChange={() => {
+                              setUploadedFiles(prev => prev.map((f, i) =>
+                                i === index ? { ...f, visible: !f.visible } : f
+                              ));
+                              if (mapRef.current) {
+                                const map = mapRef.current;
+                                const newVisibility = !file.visible ? 'visible' : 'none';
+                                if (map.getLayer('custom-geojson-layer')) {
+                                  map.setLayoutProperty('custom-geojson-layer', 'visibility', newVisibility);
+                                }
+                                if (map.getLayer('custom-geojson-points')) {
+                                  map.setLayoutProperty('custom-geojson-points', 'visibility', newVisibility);
+                                }
                               }
-                              if (map.getLayer('custom-geojson-points')) {
-                                map.setLayoutProperty('custom-geojson-points', 'visibility', newVisibility);
-                              }
-                            }
-                          }}
-                          className="toggle-checkbox absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"
-                        />
-                        <label
-                          htmlFor={`file-${index}`}
-                          className={`toggle-label block overflow-hidden h-5 rounded-full cursor-pointer ${file.visible ? 'bg-purple-500' : 'bg-gray-300'}`}
-                        ></label>
+                            }}
+                            className="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"
+                          />
+                          <label
+                            htmlFor={`file-${index}`}
+                            className={`toggle-label block overflow-hidden h-6 rounded-full cursor-pointer ${file.visible ? 'bg-green-500' : 'bg-gray-300'}`}
+                          ></label>
+                        </div>
                       </div>
+
                     </div>
                   ))}
                 </div>

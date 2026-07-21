@@ -19,3 +19,10 @@ model ConservationLog {
   event     String   
   timestamp DateTime @default(now())
 }
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  message   String
+  read      Boolean  @default(false)
+  timestamp DateTime @default(now())
+}
